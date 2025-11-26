@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MikroTik Bandwidth Monitor</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <style>
+        body { font-family: sans-serif; display: flex; justify-content: center; padding: 20px; background-color: #f4f4f4; }
+        .container { background: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); width: 800px; max-width: 100%; }
+        h1 { text-align: center; color: #333; margin-bottom: 20px; }
+        #chartContainer { position: relative; height: 350px; width: 100%; margin-bottom: 20px; }
+        .info-bar { display: flex; justify-content: space-between; margin-top: 15px; padding-top: 10px; border-top: 1px solid #eee; font-size: 1.1em; }
+        .status-online { color: green; font-weight: bold; }
+        .status-error { color: red; font-weight: bold; }
+        .interface-info { font-weight: bold; }
+        
+        #popup {
+            position: absolute;
+            background: white;
+            border: 1px solid #ccc;
+            padding: 10px;
+            border-radius: 4px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+            z-index: 10;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Mikrotik Bandwidth Monitor</h1>
+        <div class="interface-info">Interface: <span id="interface-name">ether2</span></div>
+
+        <div id="chartContainer">
+            <canvas id="trafficChart"></canvas>
+            <div id="popup"></div>
+        </div>
+
+        <div class="info-bar">
+            <div>Status: <span id="connection-status">Desconectado</span></div>
+            <div>Última leitura: <span id="last-reading-time">--:--:--</span></div>
+        </div>
+
+        </div>
+
+    <script>
+        const MAX_POINTS = 30; 
+
+        const connectionStatusEl = document.getElementById('connection-status');
+        const lastReadingTimeEl = document.getElementById('last-reading-time');
+        const interfaceNameEl = document.getElementById('interface-name');
+        const popupEl = document.getElementById('popup');
+
+        const socket = io();
+
+        const chartData = {
+            labels: [],
+            datasets: [
+                {
+                    label: 'Rx (Download)',
+                    data: [],
+                    borderColor: 'rgb(54, 162, 235)', 
+                    backgroundColor: 'rgba(54, 162, 235, 0.2)',
+                    tension: 0.4,
+                    fill: false,
+                    pointRadius: 0
+                },
+                {
+                    label: 'Tx (Upload)',
+                    data: [],
+                    borderColor: 'rgb(255, 99, 132)',
+                    backgroundColor: 'rgba(255, 99, 132, 0.2)',
+                    tension: 0.4,
+                    fill: false,
+                    pointRadius: 0
+                }
+            ]
+        };
+
+        const config = {
+            type: 'line',
+            data: chartData,
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        title: {
+                            display: true,
+                            text: 'Mbps' 
+                        }
+                    },
+                    x: {
+                        title: {
+                            display: true,
+                            text: 'Tempo'
+                        },
+                        ticks: {
+                            callback: function(value, index, ticks) {
+                                if (index === 0 || index === ticks.length - 1 || index % 5 === 0) {
+                                    return this.getLabelForValue(value);
+                                }
+                                return '';
+                            }
+                        }
+                    }
+                },
+                plugins: {
+                    legend: {
+                        display: true
+                    },
+                    tooltip: {
+                        enabled: false 
+                    }
+                }
+            }
+        };
+
+        const trafficChart = new Chart(
+            document.getElementById('trafficChart'),
+            config
+        );
+
+        socket.on('status', (message) => {
+            connectionStatusEl.textContent = message;
+            if (message === 'Conectado') {
+                connectionStatusEl.className = 'status-online';
+            } else {
+                connectionStatusEl.className = 'status-error';
+            }
+        });
+
+        socket.on('traffic_data', (data) => {
+            console.log("RECEBIDO DO BACKEND:", data);
+            const { timestamp, rx, tx } = data;
+
+            chartData.labels.push(timestamp);
+            chartData.datasets[0].data.push(rx); 
+            chartData.datasets[1].data.push(tx);
+
+            if (chartData.labels.length > MAX_POINTS) {
+                chartData.labels.shift();
+                chartData.datasets[0].data.shift();
+                chartData.datasets[1].data.shift();
+            }
+
+            trafficChart.update('none'); 
+            lastReadingTimeEl.textContent = timestamp;
+
+            updatePopup(timestamp, rx, tx);
+        });
+
+        function updatePopup(time, rx, tx) {
+            const lastPointIndex = chartData.labels.length - 1;
+            const meta = trafficChart.getDatasetMeta(0);
+            if (meta.data.length > 0) {
+                const lastPoint = meta.data[lastPointIndex];
+                if (lastPoint) {
+                    popupEl.style.opacity = 1;
+                    popupEl.style.left = `${lastPoint.x}px`;
+                    popupEl.style.top = '10%'; 
+                    popupEl.style.transform = `translateX(-50%)`;
+
+                    popupEl.innerHTML = `
+                        ${time}<br>
+                        Rx: <b>${rx} Mbps</b><br>
+                        Tx: <b>${tx} Mbps</b>
+                    `;
+                }
+            }
+        }
+
+    </script>
+</body>
+</html>
